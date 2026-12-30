@@ -1,0 +1,52 @@
+name: msiexec relative path
+on: [push, workflow_dispatch]
+permissions: {}
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Download the package
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory C:\pkg | Out-Null
+          Invoke-WebRequest -UseBasicParsing -Uri https://packages.wazuh.com/production/5.x/windows/wazuh-agent-5.0.0.msi -OutFile C:\pkg\wazuh-agent-5.0.0.msi
+          Get-Item C:\pkg\*.msi | Format-Table Name, Length
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          "PowerShell $($PSVersionTable.PSVersion)"
+      - name: Current command, with .\ (expect 1619, no service)
+        working-directory: C:\pkg
+        run: |
+          $ErrorActionPreference = 'Continue'
+          msiexec.exe /i .\wazuh-agent-5.0.0.msi /q WAZUH_ENROLLMENT_TOKEN='dummy' WAZUH_AGENT_NAME='test-agent' | Out-Null; if ($LASTEXITCODE -ne 0) { Write-Error "The installation failed with exit code $LASTEXITCODE." }
+          $code = $LASTEXITCODE
+          $service = Get-Service Wazuh* -ErrorAction SilentlyContinue
+          "RESULT current: exit=$code service=$($service.Name)"
+          if ($code -ne 1619 -or $service) { exit 1 }
+          exit 0
+      - name: Fixed command, without .\ (expect 0, service present)
+        if: always()
+        working-directory: C:\pkg
+        run: |
+          $ErrorActionPreference = 'Continue'
+          msiexec.exe /i wazuh-agent-5.0.0.msi /q WAZUH_ENROLLMENT_TOKEN='dummy' WAZUH_AGENT_NAME='test-agent' | Out-Null; if ($LASTEXITCODE -ne 0) { Write-Error "The installation failed with exit code $LASTEXITCODE." }
+          $code = $LASTEXITCODE
+          $service = Get-Service Wazuh* -ErrorAction SilentlyContinue
+          "RESULT fixed: exit=$code service=$($service.Name)"
+          if ($code -ne 0 -or -not $service) { exit 1 }
+          exit 0
+      - name: Start command (informative, the token is a dummy)
+        if: always()
+        run: |
+          $ErrorActionPreference = 'Continue'
+          NET START Wazuh
+          "RESULT start: exit=$LASTEXITCODE"
+          Get-Service Wazuh* | Format-Table Name, Status
+          exit 0
